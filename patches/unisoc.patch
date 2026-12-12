@@ -1,0 +1,349 @@
+diff --git a/WIFI/cfg80211.c b/WIFI/cfg80211.c
+index 80cc969..f088ce0 100755
+--- a/WIFI/cfg80211.c
++++ b/WIFI/cfg80211.c
+@@ -49,6 +49,11 @@
+ #include "reg_domain.h"
+ #endif
+ 
++/* Opt-in TX descriptor experiment; the firmware controls on-air TX and RX. */
++static bool experimental_sta_4addr;
++module_param(experimental_sta_4addr, bool, 0444);
++MODULE_PARM_DESC(experimental_sta_4addr, "Allow testing 4-address station mode");
++
+ #define RATETAB_ENT(_rate, _rateid, _flags)				\
+ {									\
+ 	.bitrate	= (_rate),					\
+@@ -548,7 +553,11 @@ static struct wireless_dev *sprdwl_cfg80211_add_iface(struct wiphy *wiphy,
+ 		}
+ 	}
+ 
+-	return sprdwl_add_iface(priv, name, iftype, params->macaddr);
++	if (params->use_4addr > 0 && iftype != NL80211_IFTYPE_STATION)
++		return ERR_PTR(-EOPNOTSUPP);
++
++	return sprdwl_add_iface(priv, name, iftype, params->macaddr,
++				params->use_4addr > 0);
+ }
+ #endif
+ 
+@@ -599,6 +608,13 @@ static int sprdwl_cfg80211_change_iface(struct wiphy *wiphy,
+ 		return -EOPNOTSUPP;
+ 	}
+ 
++	/* For a same-type 4addr request cfg80211 commits wdev.use_4addr
++	 * after success; do not close the firmware connection here.
++	 */
++	if (experimental_sta_4addr && old_type == NL80211_IFTYPE_STATION &&
++	    type == old_type && params->use_4addr >= 0)
++		return 0;
++
+ 	ret = sprdwl_uninit_fw(vif);
+ 	if (!ret) {
+ 		vif->wdev.iftype = type;
+@@ -3790,6 +3806,8 @@ void sprdwl_setup_wiphy(struct wiphy *wiphy, struct sprdwl_priv *priv)
+ 	wiphy->interface_modes |= BIT(NL80211_IFTYPE_ADHOC);
+ #endif /* IBSS_SUPPORT */
+ 
++	if (experimental_sta_4addr)
++		wiphy->flags |= WIPHY_FLAG_4ADDR_STATION;
+ 	wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;
+ 	wiphy->flags |= WIPHY_FLAG_HAS_REMAIN_ON_CHANNEL;
+ 	wiphy->signal_type = CFG80211_SIGNAL_TYPE_MBM;
+diff --git a/WIFI/main.c b/WIFI/main.c
+index 11b2ec5..63631fe 100755
+--- a/WIFI/main.c
++++ b/WIFI/main.c
+@@ -91,6 +91,7 @@ void sprdwl_netif_rx(struct sk_buff *skb, struct net_device *ndev)
+ 			     16, 1, skb->data, skb->len, 0);
+ 
+ 	skb->dev = ndev;
++	sprdwl_wds_record_rx(vif, skb);
+ 	skb->protocol = eth_type_trans(skb, ndev);
+ 	/* CHECKSUM_UNNECESSARY not supported by our hardware */
+ 	/* skb->ip_summed = CHECKSUM_UNNECESSARY; */
+@@ -1525,7 +1526,7 @@ static void sprdwl_unregister_wdev(struct sprdwl_vif *vif)
+ static struct sprdwl_vif *sprdwl_register_netdev(struct sprdwl_priv *priv,
+ 						 const char *name,
+ 						 enum nl80211_iftype type,
+-						 u8 *addr)
++						 u8 *addr, bool use_4addr)
+ {
+ 	struct net_device *ndev;
+ 	struct wireless_dev *wdev;
+@@ -1552,6 +1553,7 @@ static struct sprdwl_vif *sprdwl_register_netdev(struct sprdwl_priv *priv,
+ 	wdev->netdev = ndev;
+ 	wdev->wiphy = priv->wiphy;
+ 	wdev->iftype = type;
++	wdev->use_4addr = use_4addr;
+ 
+ 	/* initialize ndev stuff */
+ 	ndev->ieee80211_ptr = wdev;
+@@ -1621,7 +1623,8 @@ static void sprdwl_unregister_netdev(struct sprdwl_vif *vif)
+ 
+ struct wireless_dev *sprdwl_add_iface(struct sprdwl_priv *priv,
+ 				      const char *name,
+-				      enum nl80211_iftype type, u8 *addr)
++				      enum nl80211_iftype type, u8 *addr,
++				      bool use_4addr)
+ {
+ 	struct sprdwl_vif *vif;
+ 
+@@ -1629,9 +1632,9 @@ struct wireless_dev *sprdwl_add_iface(struct sprdwl_priv *priv,
+ 	if (type == NL80211_IFTYPE_P2P_DEVICE)
+ 		vif = sprdwl_register_wdev(priv, name, type, addr);
+ 	else
+-		vif = sprdwl_register_netdev(priv, name, type, addr);
++		vif = sprdwl_register_netdev(priv, name, type, addr, use_4addr);
+ #else
+-	vif = sprdwl_register_netdev(priv, name, type, addr);
++	vif = sprdwl_register_netdev(priv, name, type, addr, use_4addr);
+ #endif
+ 
+ 	if (IS_ERR(vif)) {
+@@ -1724,7 +1727,7 @@ int sprdwl_core_init(struct device *dev, struct sprdwl_priv *priv)
+ 	sprdwl_init_debugfs(priv);
+ 
+ 	rtnl_lock();
+-	wdev = sprdwl_add_iface(priv, "wlan%d", NL80211_IFTYPE_STATION, NULL);
++	wdev = sprdwl_add_iface(priv, "wlan%d", NL80211_IFTYPE_STATION, NULL, false);
+ 	rtnl_unlock();
+ 	if (IS_ERR(wdev)) {
+ 		wiphy_unregister(wiphy);
+@@ -1734,7 +1737,7 @@ int sprdwl_core_init(struct device *dev, struct sprdwl_priv *priv)
+ 
+ #ifdef STA_SOFTAP_SCC_MODE
+ 	rtnl_lock();
+-	wdev = sprdwl_add_iface(priv, "wlan%d", NL80211_IFTYPE_AP, NULL);
++	wdev = sprdwl_add_iface(priv, "wlan%d", NL80211_IFTYPE_AP, NULL, false);
+ 	rtnl_unlock();
+ 	if (IS_ERR(wdev)) {
+ 		wiphy_unregister(wiphy);
+@@ -1745,7 +1748,7 @@ int sprdwl_core_init(struct device *dev, struct sprdwl_priv *priv)
+ 
+ #ifdef CONFIG_P2P_INTF
+ 	rtnl_lock();
+-	wdev = sprdwl_add_iface(priv, "p2p%d", NL80211_IFTYPE_P2P_DEVICE, NULL);
++	wdev = sprdwl_add_iface(priv, "p2p%d", NL80211_IFTYPE_P2P_DEVICE, NULL, false);
+ 	rtnl_unlock();
+ 	if (IS_ERR(wdev)) {
+ 		wiphy_unregister(wiphy);
+diff --git a/WIFI/sprdwl.h b/WIFI/sprdwl.h
+index c8b75f3..e734231 100755
+--- a/WIFI/sprdwl.h
++++ b/WIFI/sprdwl.h
+@@ -421,9 +421,12 @@ void sprdwl_stop_net(struct sprdwl_vif *vif);
+ void sprdwl_net_flowcontrl(struct sprdwl_priv *priv,
+ 			   enum sprdwl_mode mode, bool state);
+ 
++void sprdwl_wds_record_bus(const void *buf, int len, int offset);
++void sprdwl_wds_record_rx(const struct sprdwl_vif *vif, const struct sk_buff *skb);
+ struct wireless_dev *sprdwl_add_iface(struct sprdwl_priv *priv,
+ 				      const char *name,
+-				      enum nl80211_iftype type, u8 *addr);
++				      enum nl80211_iftype type, u8 *addr,
++				      bool use_4addr);
+ int sprdwl_del_iface(struct sprdwl_priv *priv, struct sprdwl_vif *vif);
+ struct sprdwl_priv *sprdwl_core_create(enum sprdwl_hw_type type,
+ 				       struct sprdwl_if_ops *ops);
+diff --git a/WIFI/tx_msg.c b/WIFI/tx_msg.c
+index 0ff6af6..6296de3 100755
+--- a/WIFI/tx_msg.c
++++ b/WIFI/tx_msg.c
+@@ -1726,6 +1726,143 @@ bool is_vowifi_pkt(struct sk_buff *skb, bool *b_cmd_path)
+ 	return ret;
+ }
+ 
++/* Lab-only: on this firmware normal TX preserved a downstream source
++ * whereas data sent through WIFI_CMD_TX_DATA arrived as the station.
++ * Do not change the path for the station itself, EAPOL, TDLS or VoWiFi.
++ */
++static bool experimental_wds_data;
++module_param(experimental_wds_data, bool, 0444);
++MODULE_PARM_DESC(experimental_wds_data, "Test 4addr data queue for downstream ARP/DHCP");
++
++static atomic_t bridged_arp = ATOMIC_INIT(0);
++static atomic_t bridged_dhcp = ATOMIC_INIT(0);
++static atomic_t bridged_rx = ATOMIC_INIT(0);
++
++/* Optional counters, not a capture buffer. Only classify the lab ping
++ * sizes and DHCP/ARP, before the normal reorder/defrag and after them.
++ * Do not change any RX action, packet or pointer owned by the bus.
++ */
++struct wds_counts {
++	atomic_t frames, controls, replies, arp, dhcp;
++};
++static struct wds_counts sdio_counts, net_counts;
++static atomic_t bad_desc = ATOMIC_INIT(0);
++
++static void wds_count_frame(struct wds_counts *c, const u8 *p, unsigned int len)
++{
++	if (len < ETH_HLEN)
++		return;
++	atomic_inc(&c->frames);
++	if (len < 42 || p[12] != 8)
++		return;
++	if (p[13] == 6 && p[18] == 6 && p[19] == 4 && p[20] == 0 && p[21] == 2)
++		atomic_inc(&c->arp);
++	if (p[13] != 0 || p[14] != 0x45 || (p[20] & 0x3f) || p[21])
++		return;
++	if (p[23] == 17 && !p[34] && p[35] == 67 && !p[36] && p[37] == 68)
++		atomic_inc(&c->dhcp);
++	if (p[23] != 1 || p[16] || p[35])
++		return;
++	if (p[17] == 209 && p[34] == 8)
++		atomic_inc(&c->controls);
++	if (p[17] == 245 && p[34] == 0)
++		atomic_inc(&c->replies);
++}
++
++void sprdwl_wds_record_bus(const void *buf, int len, int offset)
++{
++	const struct sdiohal_puh *puh = buf;
++	const struct rx_msdu_desc *d;
++	const u8 *pos;
++	unsigned int left, n, size, step;
++
++	if (!experimental_wds_data || !buf || offset < (int)sizeof(*puh) ||
++	    len <= offset)
++		return;
++	pos = (const u8 *)buf + offset;
++	/* SDMA sets mbuf->len to puh->len (public header excluded).
++	 * ADMA supplies allocation capacity including the public header.
++	 * Read only the bounded Ethernet/IP header, never the payload.
++	 */
++	left = len == puh->len ? puh->len :
++		min_t(unsigned int, len - offset, puh->len);
++	if (!left || SPRDWL_HEAD_GET_TYPE(pos) != SPRDWL_TYPE_DATA_SPECIAL)
++		return;
++	if (left < sizeof(*d))
++		goto invalid;
++	d = (const struct rx_msdu_desc *)pos;
++	n = d->short_pkt_num > 1 ? d->short_pkt_num : 1;
++	while (n--) {
++		if (left < sizeof(*d))
++			goto invalid;
++		d = (const struct rx_msdu_desc *)pos;
++		size = d->msdu_offset + d->msdu_len;
++		if (d->msdu_offset < sizeof(*d) || size > left)
++			goto invalid;
++		wds_count_frame(&sdio_counts, pos + d->msdu_offset,
++				min_t(unsigned int, 42, d->msdu_len));
++		if (!n)
++			return;
++		step = ALIGN(size + sizeof(struct rx_mh_desc), 8);
++		if (step > left)
++			goto invalid;
++		pos += step;
++		left -= step;
++	}
++	return;
++invalid:
++	atomic_inc(&bad_desc);
++}
++
++static int wds_rx_get(char *buf, const struct kernel_param *kp)
++{
++	struct wds_counts *b = &sdio_counts, *n = &net_counts;
++
++	return scnprintf(buf, PAGE_SIZE,
++		"sdio=%d ctrl=%d reply=%d arp=%d dhcp=%d malformed=%d "
++		"net=%d ctrl=%d reply=%d arp=%d dhcp=%d\n",
++		atomic_read(&b->frames), atomic_read(&b->controls),
++		atomic_read(&b->replies), atomic_read(&b->arp),
++		atomic_read(&b->dhcp), atomic_read(&bad_desc),
++		atomic_read(&n->frames), atomic_read(&n->controls),
++		atomic_read(&n->replies), atomic_read(&n->arp), atomic_read(&n->dhcp));
++}
++static const struct kernel_param_ops wds_rx_ops = { .get = wds_rx_get };
++module_param_cb(wds_rx, &wds_rx_ops, NULL, 0444);
++
++static int wds_stats_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "data_arp=%d data_dhcp=%d rx_other_unicast=%d\n",
++			 atomic_read(&bridged_arp), atomic_read(&bridged_dhcp),
++			 atomic_read(&bridged_rx));
++}
++
++static const struct kernel_param_ops wds_stats_ops = { .get = wds_stats_get };
++module_param_cb(wds_stats, &wds_stats_ops, NULL, 0444);
++
++static bool wds_active(const struct sprdwl_vif *vif)
++{
++	return experimental_wds_data && vif->mode == SPRDWL_MODE_STATION &&
++		READ_ONCE(vif->wdev.use_4addr);
++}
++
++static bool downstream_source(const struct sprdwl_vif *vif,
++			      const struct ethhdr *eth)
++{
++	return wds_active(vif) && is_valid_ether_addr(eth->h_source) &&
++		!ether_addr_equal(eth->h_source, vif->ndev->dev_addr);
++}
++
++void sprdwl_wds_record_rx(const struct sprdwl_vif *vif, const struct sk_buff *skb)
++{
++	if (wds_active(vif))
++		wds_count_frame(&net_counts, skb->data, skb_headlen(skb));
++	if (wds_active(vif) && skb_headlen(skb) >= ETH_HLEN &&
++	    is_valid_ether_addr(skb->data) &&
++	    !ether_addr_equal(skb->data, vif->ndev->dev_addr))
++		atomic_inc(&bridged_rx);
++}
++
+ int sprdwl_tx_filter_ip_pkt(struct sk_buff *skb, struct net_device *ndev)
+ {
+ 	bool is_data2cmd;
+@@ -1840,6 +1977,12 @@ int sprdwl_tx_filter_ip_pkt(struct sk_buff *skb, struct net_device *ndev)
+ 			skb->ip_summed = CHECKSUM_NONE;
+ 		}
+ 
++		/* Keep the vendor's lease bookkeeping and checksum completion. */
++		if ((is_ipv4_dhcp || is_ipv6_dhcp) &&
++		    downstream_source(vif, ethhdr)) {
++			atomic_inc(&bridged_dhcp);
++			return 1;
++		}
+ 		sprdwl_xmit_data2cmd_wq(skb, ndev);
+ 		return NETDEV_TX_OK;
+ 	}
+@@ -1865,6 +2008,10 @@ int sprdwl_tx_filter_packet(struct sk_buff *skb, struct net_device *ndev)
+ #endif
+ 
+ 	if (ethhdr->h_proto == htons(ETH_P_ARP)) {
++		if (downstream_source(vif, ethhdr)) {
++			atomic_inc(&bridged_arp);
++			return 1;
++		}
+ 		wl_debug("incoming ARP packet\n");
+ 		sprdwl_xmit_data2cmd_wq(skb, ndev);
+ 		return NETDEV_TX_OK;
+diff --git a/WIFI/wl_intf.c b/WIFI/wl_intf.c
+index 59c4476..53fe1f7 100755
+--- a/WIFI/wl_intf.c
++++ b/WIFI/wl_intf.c
+@@ -784,7 +784,14 @@ int sprdwl_intf_fill_msdu_dscr(struct sprdwl_vif *vif,
+ 	dscr->offset = DSCR_LEN;
+ /*TODO*/
+ 	dscr->tx_ctrl.sw_rate = (is_special_data == 1 ? 1 : 0);
+-	dscr->tx_ctrl.wds = 0; /*TBD*/
++	/* ARP and DHCP may go through the command queue as data too.
++	 * Keep authentication and direct-link setup on their normal path.
++	 */
++	dscr->tx_ctrl.wds = vif->mode == SPRDWL_MODE_STATION &&
++		READ_ONCE(vif->wdev.use_4addr) &&
++		skb->protocol != htons(ETH_P_PAE) &&
++		skb->protocol != htons(WAPI_TYPE) &&
++		skb->protocol != htons(ETH_P_TDLS);
+ 	dscr->tx_ctrl.swq_flag = 0; /*TBD*/
+ 	dscr->tx_ctrl.rsvd = 0; /*TBD*/
+ 	dscr->tx_ctrl.next_buffer_type = 0;
+@@ -995,6 +1002,8 @@ inline void *sprdwl_get_rx_data(struct sprdwl_intf *intf,
+ 		mbuf->phy = 0;
+ 	}
+ 
++	if (intf->priv->hw_type == SPRDWL_HW_SDIO)
++		sprdwl_wds_record_bus(mbuf->buf, mbuf->len, offset);
+ 	*tran_data = mbuf->buf;
+ 	*data = (*tran_data) + offset;
+ 	*len = mbuf->len;

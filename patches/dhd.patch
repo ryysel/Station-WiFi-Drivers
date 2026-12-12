@@ -1,0 +1,86 @@
+--- a/Makefile
++++ b/Makefile
+@@ -139,5 +139,7 @@
+ #	DHDCFLAGS += -DWL_STATIC_IF #-DDHD_MAX_STATIC_IFS=2
+ #	DHDCFLAGS += -DWL_STATIC_IFNAME_PREFIX=\"sap%d\"
++ifneq ($(STATION_4ADDR),y)
+ 	DHDCFLAGS += -DWL_CLIENT_SAE
++endif
+ 	DHDCFLAGS += -DCONNECT_INFO_WAR -DWL_ROAM_WAR
+ 	DHDCFLAGS += -DVNDR_IE_WAR
+@@ -350,5 +352,10 @@
+ ifeq ($(CONFIG_BCMDHD_DWDS),y)
+ ifneq ($(CONFIG_CFG80211),)
+-	DHDCFLAGS += -DWLDWDS -DFOURADDR_AUTO_BRG
++	DHDCFLAGS += -DWLDWDS
++ifeq ($(STATION_4ADDR),y)
++	DHDCFLAGS += -DSTATION_4ADDR
++else
++	DHDCFLAGS += -DFOURADDR_AUTO_BRG
++endif
+ ifneq ($(CONFIG_BCMDHD_SDIO),)
+ 	DHDCFLAGS += -DRXF_DEQUEUE_ON_BUSY
+--- a/wl_cfgvif.c
++++ b/wl_cfgvif.c
+@@ -1374,4 +1374,29 @@
+ 		ndev->name, ndev->ieee80211_ptr->iftype, type));
+ 	primary_ndev = bcmcfg_to_prmry_ndev(cfg);
++#ifdef STATION_4ADDR
++	/* DWDS is a dongle feature. Require a real iovar and read it back;
++	 * never apply a global switch on behalf of an auxiliary interface. */
++	if (type == NL80211_IFTYPE_STATION && params && params->use_4addr >= 0) {
++		s32 old = 0, actual = 0, requested = params->use_4addr;
++		if (ndev != primary_ndev || ndev->ieee80211_ptr->iftype != type || requested > 1)
++			return -EOPNOTSUPP;
++		if (netif_carrier_ok(ndev))
++			return -EBUSY;
++		mutex_lock(&cfg->if_sync);
++		if (wldev_iovar_getint(ndev, "dwds", &old) != BCME_OK)
++			err = -EOPNOTSUPP;
++		else if (old != requested &&
++			(wldev_iovar_setint(ndev, "dwds", requested) != BCME_OK ||
++			 wldev_iovar_getint(ndev, "dwds", &actual) != BCME_OK ||
++			 actual != requested)) {
++			wldev_iovar_setint(ndev, "dwds", old);
++			err = -EIO;
++		}
++		mutex_unlock(&cfg->if_sync);
++		return err;
++	}
++	if (ndev->ieee80211_ptr->use_4addr && type != ndev->ieee80211_ptr->iftype)
++		return -EBUSY;
++#endif
+ 
+ 	if (cfg80211_to_wl_iftype(type, &wl_iftype, &wl_mode) < 0) {
+--- a/dhd_config.c
++++ b/dhd_config.c
+@@ -5126,5 +5126,5 @@
+ 		dhd_conf_set_wl_cmd(dhd, txack_alive, TRUE);
+ 	}
+-#ifdef WLDWDS
++#if defined(WLDWDS) && !defined(STATION_4ADDR)
+ 	{
+ 		char dwds[] = "dwds=1";
+--- a/wl_iapsta.c
++++ b/wl_iapsta.c
+@@ -4681,5 +4681,5 @@
+ 			wl_sta_info_dump(cur_if->dev, &assoc_maclist->ea[i]);
+ 		}
+-#ifdef WLDWDS
++#if defined(WLDWDS) && !defined(STATION_4ADDR)
+ 		for (i=0; i<MAX_DWDS_IF_NUM; i++) {
+ 			dwds_if = &apsta_params->dwds_info[i];
+@@ -4777,5 +4777,5 @@
+ 			}
+ 		}
+-#ifdef WLDWDS
++#if defined(WLDWDS) && !defined(STATION_4ADDR)
+ 		for (i=0; i<MAX_DWDS_IF_NUM; i++) {
+ 			dwds_if = &apsta_params->dwds_info[i];
+@@ -5666,5 +5666,5 @@
+ 					dump_buf+dump_written, dump_len-dump_written);
+ 			}
+-#ifdef WLDWDS
++#if defined(WLDWDS) && !defined(STATION_4ADDR)
+ 			if (cur_if->ifmode == IAP_MODE) {
+ 				for (i=0; i<MAX_DWDS_IF_NUM; i++) {

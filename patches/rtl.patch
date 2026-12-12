@@ -1,0 +1,77 @@
+--- a/rtl88x2CS/Makefile
++++ b/rtl88x2CS/Makefile
+@@ -82,4 +82,8 @@
+ CONFIG_REDUCE_TX_CPU_LOADING = n
+ CONFIG_BR_EXT = y
++# STA 4addr for the SDIO lab variant, disabled in normal builds.
++ifeq ($(STATION_4ADDR),y)
++EXTRA_CFLAGS += -DCONFIG_RTW_WDS -DSTATION_4ADDR
++endif
+ CONFIG_TDLS = n
+ CONFIG_WIFI_MONITOR = n
+@@ -2380,5 +2384,6 @@
+ endif
+ 
+-rtk_core :=	core/rtw_cmd.o \
++rtk_core :=	$(if $(filter y,$(STATION_4ADDR)),core/wds/rtw_wds.o) \
++		core/rtw_cmd.o \
+ 		core/rtw_security.o \
+ 		core/rtw_debug.o \
+--- a/rtl88x2CS/core/rtw_mlme.c
++++ b/rtl88x2CS/core/rtw_mlme.c
+@@ -2600,5 +2600,12 @@
+ 	   ) {
+ 		#ifdef CONFIG_RTW_WDS
++#ifdef STATION_4ADDR
++		/* The wireless_dev retains use_4addr across a reconnect. */
++		adapter_set_use_wds(padapter, padapter->rtw_wdev &&
++			padapter->rtw_wdev->iftype == NL80211_IFTYPE_STATION &&
++			padapter->rtw_wdev->use_4addr);
++#else
+ 		adapter_set_use_wds(padapter, 0);
++#endif
+ 		rtw_wds_gptr_tbl_unregister(padapter);
+ 		#endif
+--- a/rtl88x2CS/core/rtw_xmit.c
++++ b/rtl88x2CS/core/rtw_xmit.c
+@@ -1721,5 +1721,12 @@
+ 
+ 		#ifdef CONFIG_RTW_WDS
+-		if (XATTRIB_GET_WDS(pattrib) && !(psta->flags & WLAN_STA_WDS))
++		/* Explicit STA 4addr does not require the Multi-AP vendor IE.
++		 * Keep the original per-peer check for AP and non-upstream peers. */
++		if (XATTRIB_GET_WDS(pattrib) && !(psta->flags & WLAN_STA_WDS)
++#ifdef STATION_4ADDR
++		    && !(MLME_IS_STA(padapter) && adapter_use_wds(padapter) &&
++			 _rtw_memcmp(pattrib->ra, get_bssid(pmlmepriv), ETH_ALEN))
++#endif
++		   )
+ 			pattrib->wds = 0;
+ 		#endif
+--- a/rtl88x2CS/os_dep/linux/ioctl_cfg80211.c
++++ b/rtl88x2CS/os_dep/linux/ioctl_cfg80211.c
+@@ -2758,5 +2758,5 @@
+ 
+ 	#if defined(CONFIG_RTW_WDS) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 33))
+-	if (params->use_4addr != -1) {
++	if (params && params->use_4addr != -1) {
+ 		RTW_INFO(FUNC_NDEV_FMT" use_4addr=%d\n"
+ 			, FUNC_NDEV_ARG(ndev), params->use_4addr);
+@@ -10126,5 +10126,7 @@
+ #ifdef CONFIG_RTW_WDS
+ 	#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 33))
++#ifndef STATION_4ADDR
+ 	wiphy->flags |= WIPHY_FLAG_4ADDR_AP;
++#endif
+ 	wiphy->flags |= WIPHY_FLAG_4ADDR_STATION;
+ 	#endif
+--- a/rtl88x2CS/os_dep/osdep_service.c
++++ b/rtl88x2CS/os_dep/osdep_service.c
+@@ -2479,5 +2479,7 @@
+ * @return Linux specific error code
+ */
++#ifdef MODULE_IMPORT_NS
+ MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++#endif
+ static int isDirReadable(const char *pathname, u32 *sz)
+ {

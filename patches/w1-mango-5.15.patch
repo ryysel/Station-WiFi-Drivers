@@ -1,0 +1,286 @@
+--- a/project_w1/vmac/wifi_cfg80211.c
++++ b/project_w1/vmac/wifi_cfg80211.c
+@@ -5082,12 +5082,4 @@
+ 
+ static int
+-vm_cfg80211_set_wds_peer(struct wiphy *wiphy, struct net_device *dev,
+-                        const unsigned char *addr)
+-{
+-    ERROR_DEBUG_OUT("no support yet\n");
+-    return -1;
+-}
+-
+-static int
+ vm_cfg80211_set_qos_map(struct wiphy *wiphy,struct net_device *dev,
+                         struct cfg80211_qos_map *qos_map)
+@@ -5358,5 +5350,4 @@
+     .set_tx_power = vm_cfg80211_set_tx_power,
+     .get_tx_power = vm_cfg80211_get_tx_power,
+-    .set_wds_peer = vm_cfg80211_set_wds_peer,
+ 
+     .set_bitrate_mask = vm_cfg80211_set_bitrate_mask,
+@@ -5511,10 +5502,7 @@
+     struct kstat stat;
+     struct file *fp;
+-    mm_segment_t fs;
+     int error = 0;
+     char buf[512] = {0};
+ 
+-    fs = get_fs();
+-    set_fs(KERNEL_DS);
+ 
+     fp = filp_open(reg_result_path, O_CREAT|O_RDWR, 0644);
+@@ -5525,5 +5513,5 @@
+                 value);
+ 
+-            error = vfs_stat(reg_result_path, &stat);
++            error = vfs_getattr(&fp->f_path, &stat, STATX_SIZE, AT_STATX_SYNC_AS_STAT);
+             if (error) {
+                 filp_close(fp, NULL);
+@@ -5537,5 +5525,5 @@
+             }
+ 
+-            vfs_write(fp, buf, strlen(buf), &fp->f_pos);
++            kernel_write(fp, buf, strlen(buf), &fp->f_pos);
+ 
+         filp_close(fp, NULL);
+@@ -5545,5 +5533,5 @@
+     }
+ err:
+-    set_fs(fs);
++    return;
+ }
+ 
+@@ -5890,11 +5878,8 @@
+             struct kstat stat;
+             struct file *fp;
+-            mm_segment_t fs;
+             int error = 0;
+             char buf[512] = {0};
+             unsigned int arr[8] = {0};
+ 
+-            fs = get_fs();
+-            set_fs(KERNEL_DS);
+ 
+             fp = filp_open(rssi_result_path, O_CREAT|O_RDWR, 0644);
+@@ -5911,5 +5896,5 @@
+                         arr[5], arr[2], arr[3], arr[4]);
+ 
+-                    error = vfs_stat(rssi_result_path, &stat);
++                    error = vfs_getattr(&fp->f_path, &stat, STATX_SIZE, AT_STATX_SYNC_AS_STAT);
+                     if (error) {
+                         filp_close(fp, NULL);
+@@ -5923,5 +5908,5 @@
+                     }
+ 
+-                    vfs_write(fp, buf, strlen(buf), &fp->f_pos);
++                    kernel_write(fp, buf, strlen(buf), &fp->f_pos);
+                 }
+                 filp_close(fp, NULL);
+@@ -5931,6 +5916,5 @@
+             }
+ err:
+-            set_fs(fs);
+-
++            break;
+         }
+         break;
+--- a/project_w1/vmac/wifi_common.c
++++ b/project_w1/vmac/wifi_common.c
+@@ -119,5 +119,4 @@
+     struct file *fp;
+     int ret = 0;
+-    mm_segment_t oldfs;
+     char buf;
+ 
+@@ -126,10 +125,4 @@
+         ret = PTR_ERR(fp);
+     } else {
+-        oldfs = get_fs();
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0))
+-        set_fs(KERNEL_DS);
+-#else
+-        set_fs(get_ds());
+-#endif
+ 
+         if (1 != readFile(fp, &buf, 1)) {
+@@ -145,5 +138,4 @@
+         }
+ 
+-        set_fs(oldfs);
+         filp_close(fp, NULL);
+     }
+@@ -161,5 +153,4 @@
+ {
+     int ret = -1;
+-    mm_segment_t oldfs;
+     struct file *fp;
+ 
+@@ -169,12 +160,5 @@
+             printk("openFile path:%s fp=%p\n", path , fp);
+ 
+-            oldfs = get_fs();
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0))
+-            set_fs(KERNEL_DS);
+-#else
+-            set_fs(get_ds());
+-#endif
+             ret = readFile(fp, buf, sz);
+-            set_fs(oldfs);
+             closeFile(fp);
+ 
+@@ -200,5 +184,4 @@
+ {
+     int ret = 0;
+-    mm_segment_t oldfs;
+     struct file *fp;
+ 
+@@ -208,12 +191,5 @@
+         if (0 == ret) {
+             printk("openFile path:%s fp=%p\n", path , fp);
+-            oldfs = get_fs();
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0))
+-            set_fs(KERNEL_DS);
+-#else
+-            set_fs(get_ds());
+-#endif
+             ret = writeFile(fp, buf, sz);
+-            set_fs(oldfs);
+             closeFile(fp);
+             printk("writeFile, ret:%d\n", ret);
+--- a/project_w1/vmac/wifi_drv_config.c
++++ b/project_w1/vmac/wifi_drv_config.c
+@@ -390,5 +390,4 @@
+     int error = 0;
+     char *content =  NULL;
+-    mm_segment_t fs;
+     char conf_path[30] = "/vendor/etc/wifi/w1";
+     unsigned char cfg_file[100];
+@@ -396,6 +395,4 @@
+     sprintf(cfg_file, "%s/aml_wifi_drv_cfg_%d.conf", conf_path, 0);
+ 
+-    fs = get_fs();
+-    set_fs(KERNEL_DS);
+ 
+     fp = filp_open(cfg_file, O_RDONLY, 0);
+@@ -406,5 +403,5 @@
+     }
+ 
+-    error = vfs_stat(cfg_file, &stat);
++    error = vfs_getattr(&fp->f_path, &stat, STATX_SIZE, AT_STATX_SYNC_AS_STAT);
+     if (error) {
+         filp_close(fp, NULL);
+@@ -425,5 +422,5 @@
+     }
+ 
+-    if (vfs_read(fp, content, size, &fp->f_pos) != size) {
++    if (kernel_read(fp, content, size, &fp->f_pos) != size) {
+         FREE(content, "aml_drv_cfg");
+         filp_close(fp, NULL);
+@@ -436,9 +433,7 @@
+     FREE(content, "aml_drv_cfg");
+     filp_close(fp, NULL);
+-    set_fs(fs);
+ 
+     return 0;
+ err:
+-    set_fs(fs);
+     return 1;
+ }
+--- a/project_w1/vmac/wifi_hal_cmd.c
++++ b/project_w1/vmac/wifi_hal_cmd.c
+@@ -2052,5 +2052,4 @@
+     int error = 0;
+     char *content =  NULL;
+-    mm_segment_t fs;
+ 
+     unsigned int chip_id_l = 0;
+@@ -2078,6 +2077,4 @@
+     } else
+         printk("aml wifi module SN:%04x  the rf config: %s\n", chip_id_l, chip_id_buf);
+-    fs = get_fs();
+-    set_fs(KERNEL_DS);
+ 
+     fp = filp_open(chip_id_buf, O_RDONLY, 0);
+@@ -2088,5 +2085,5 @@
+     }
+ 
+-    error = vfs_stat(chip_id_buf, &stat);
++    error = vfs_getattr(&fp->f_path, &stat, STATX_SIZE, AT_STATX_SYNC_AS_STAT);
+     if (error) {
+         filp_close(fp, NULL);
+@@ -2107,5 +2104,5 @@
+     }
+ 
+-    if (vfs_read(fp, content, size, &fp->f_pos) != size) {
++    if (kernel_read(fp, content, size, &fp->f_pos) != size) {
+         FREE(content, "wifi_cali_param");
+         filp_close(fp, NULL);
+@@ -2149,9 +2146,7 @@
+     FREE(content, "wifi_cali_param");
+     filp_close(fp, NULL);
+-    set_fs(fs);
+ 
+     return 0;
+ err:
+-    set_fs(fs);
+     return 1;
+ }
+--- a/project_w1/vmac/wifi_drv_capture.c
++++ b/project_w1/vmac/wifi_drv_capture.c
+@@ -344,7 +344,4 @@
+     struct hw_interface* hif = hif_get_hw_interface();
+ 
+-    mm_segment_t fs;
+-    fs = get_fs();
+-    set_fs(KERNEL_DS);
+ 
+     //cap_len = hif->hif_ops.hi_read_word(TBC_OFFSET_110);
+@@ -380,5 +377,4 @@
+         ERROR_DEBUG_OUT("stopaddr=0x%x out of capture range\n", stopaddr);
+         vfs_fsync(filep, 0);
+-        set_fs(fs);
+         return 0;
+     }
+@@ -402,13 +398,12 @@
+             str_2_ascii_32bits((char*)pdata, wt_file);
+             for (j = 0 ; j < 8; j++) {
+-                vfs_write(filep, &wt_file[j], sizeof(unsigned char), &file_pos);
++                kernel_write(filep, &wt_file[j], sizeof(unsigned char), &file_pos);
+             }
+             pdata++;
+-            vfs_write(filep, (char*)&enter, sizeof(unsigned char), &file_pos);
++            kernel_write(filep, (char*)&enter, sizeof(unsigned char), &file_pos);
+         }
+     }
+ 
+     vfs_fsync(filep, 0);
+-    set_fs(fs);
+     AML_OUTPUT("handle capture data complete\n");
+     return 1;
+--- a/project_w1/vmac/crypto/aml_crypto_wrap.h
++++ b/project_w1/vmac/crypto/aml_crypto_wrap.h
+@@ -112,5 +112,4 @@
+ void forced_memzero(void *ptr, size_t len);
+ void bin_clear_free(void *bin, size_t len);
+-u32 crc32(const u8 *frame, size_t frame_len);
+ 
+ #endif//_AML_CRYTO_WRAP_H_
+--- a/project_w1/vmac/wifi_pt_if.c
++++ b/project_w1/vmac/wifi_pt_if.c
+@@ -289,5 +289,5 @@
+ {
+     int i = 0;
+-    struct thr_list_head *head;
++    struct thr_list_head *head, *next;
+     struct _HI_TxPrivDescripter_chain *HI_TxPrivDp;
+     struct sk_buff *Hi_Agg_Txd_Is_Over = NULL;
+@@ -298,6 +298,7 @@
+ 
+     AML_TXLOCK_LOCK();
+-    list_for_each(head, &HI_AGG_TxDp->workList)
++    for (head = HI_AGG_TxDp->workList.next; head != &HI_AGG_TxDp->workList; head = next)
+     {
++        next = head->next;
+         HI_TxPrivDp = (struct _HI_TxPrivDescripter_chain *)list_entry(head, struct _HI_AGG_TxDescripter_chain, workList);
+ 

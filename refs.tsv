@@ -1,0 +1,6 @@
+w1	CoreELEC/w1-aml	d451f7461891bd7ba54c146b411c1cf9fee64279
+rtl	CoreELEC/RTL8822CS-aml	c1c6a9d3b99201fb66c4bc61aeef250091e15cf0
+dhd	StreamUnlimited/broadcom-bcmdhd-4359	953f6d11b48a8178904c831722f231627a53a6ef
+nxp	nxp-imx/mwifiex	d819b6d2669a20b17c562c85ab96a1f1ac36d953
+w2l	LineageOS/android_kernel_amlogic_amlogic-drivers_w2l	ab04a44a75457e165a1d62092c589234be3bc34e
+unisoc	CoreELEC/uwe5631-aml	299b9cc20aba4773ae5b5a3cf60019518417b5c5

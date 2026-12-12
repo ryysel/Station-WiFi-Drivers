@@ -1,0 +1,37 @@
+--- a/mxm_wifiex/wlan_src/mlinux/moal_main.c
++++ b/mxm_wifiex/wlan_src/mlinux/moal_main.c
+@@ -7253,4 +7253,14 @@
+  *  @return        0 --success
+  */
++/* Diagnostic only: the Ethernet TX descriptor has no verified 4addr bit.
++ * Count foreign sources, never expose addresses or packet data. */
++static atomic_t sta_foreign_tx = ATOMIC_INIT(0);
++static int sta_counter_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "%d\n", atomic_read((atomic_t *)kp->arg));
++}
++static const struct kernel_param_ops sta_counter_ops = { .get = sta_counter_get };
++module_param_cb(sta_foreign_tx, &sta_counter_ops, &sta_foreign_tx, 0444);
++
+ netdev_tx_t woal_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
+ {
+@@ -7260,4 +7270,7 @@
+ 	       priv->bss_index);
+ 
++	if (priv->bss_role == MLAN_BSS_ROLE_STA && skb_headlen(skb) >= ETH_HLEN &&
++	    !ether_addr_equal_unaligned(skb->data + ETH_ALEN, dev->dev_addr))
++		atomic_inc(&sta_foreign_tx);
+ 	/* Collect TP statistics */
+ 	if (priv->phandle->tp_acnt.on)
+--- a/mxm_wifiex/wlan_src/mlinux/moal_cfg80211.c
++++ b/mxm_wifiex/wlan_src/mlinux/moal_cfg80211.c
+@@ -1116,4 +1116,9 @@
+ 	}
+ 
++	/* Even if the wiphy flags are changed elsewhere, never silently ACK. */
++	if (type == NL80211_IFTYPE_STATION && params && params->use_4addr > 0) {
++		ret = -EOPNOTSUPP;
++		goto done;
++	}
+ 	if (priv->wdev->iftype == type) {
+ 		PRINTM(MINFO, "Already set to required type\n");

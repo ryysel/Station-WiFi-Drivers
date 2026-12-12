@@ -1,0 +1,31 @@
+--- a/aml_drv/fullmac/aml_main.c
++++ b/aml_drv/fullmac/aml_main.c
+@@ -1841,9 +1841,7 @@
+     }
+ 
+-    if (params) {
+-        vif->use_4addr = params->use_4addr;
+-        ndev->ieee80211_ptr->use_4addr = params->use_4addr;
+-    } else
+-        vif->use_4addr = false;
++    /* -1 is "unspecified", not a request for a four-address VIF. */
++    vif->use_4addr = params && params->use_4addr == 1;
++    ndev->ieee80211_ptr->use_4addr = vif->use_4addr;
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+@@ -2011,4 +2009,5 @@
+ #endif
+     struct aml_vif *vif = netdev_priv(dev);
++    enum nl80211_iftype old_type = vif->wdev.iftype;
+ 
+     AML_DBG(AML_FN_ENTRY_STR);
+@@ -2089,5 +2088,8 @@
+     vif->wdev.iftype = type;
+     if (params && params->use_4addr != -1)
+-        vif->use_4addr = params->use_4addr;
++        vif->use_4addr = params->use_4addr == 1;
++    else if (type != old_type)
++        vif->use_4addr = false;
++    vif->wdev.use_4addr = vif->use_4addr;
+ 
+     return 0;

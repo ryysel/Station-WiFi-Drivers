@@ -1,0 +1,10 @@
+*.ko
+*.bin
+*.log
+*.img
+*.ext4
+*.yampkg
+*.gz
+*.tar*
+__pycache__/
+work/

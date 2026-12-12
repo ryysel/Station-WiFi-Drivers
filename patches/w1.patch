@@ -1,0 +1,55 @@
+--- a/project_w1/vmac/wifi_cfg80211.c
++++ b/project_w1/vmac/wifi_cfg80211.c
+@@ -28,4 +28,9 @@
+ #include "wifi_drv_capture.h"
+ 
++/* Lab: enable the existing STA DSTODS TX/RX paths only on explicit request. */
++static bool experimental_sta_4addr;
++module_param(experimental_sta_4addr, bool, 0444);
++MODULE_PARM_DESC(experimental_sta_4addr, "Allow 4addr changes on a down STA");
++
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+ MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+@@ -1841,4 +1846,26 @@
+ 
+     old_nl80211type = pwdev->iftype;
++    if (params && params->use_4addr > 0 && !experimental_sta_4addr)
++        return -EOPNOTSUPP;
++    if (experimental_sta_4addr && params && params->use_4addr >= 0 &&
++        type == NL80211_IFTYPE_STATION) {
++        if (ndev != wnet_vif->vm_ndev || old_nl80211type != type ||
++            wnet_vif->vm_opmode != WIFINET_M_STA)
++            return -EOPNOTSUPP;
++        if (netif_running(ndev))
++            return -EBUSY;
++        if (params->use_4addr == 1)
++            wnet_vif->vm_flags_ext |= WIFINET_FEXT_WDS;
++        else if (!params->use_4addr)
++            wnet_vif->vm_flags_ext &= ~WIFINET_FEXT_WDS;
++        else
++            return -EINVAL;
++        return 0;
++    }
++    if (params && params->use_4addr > 0)
++        return -EOPNOTSUPP;
++    if (experimental_sta_4addr && old_nl80211type == NL80211_IFTYPE_STATION &&
++        type != old_nl80211type && (wnet_vif->vm_flags_ext & WIFINET_FEXT_WDS))
++        return -EBUSY; /* disable 4addr before switching roles */
+     DPRINTF(AML_DEBUG_CFG80211, "%s %d <%s> old_iftype=%d, new_iftype=%d,<%s>\n",
+             __func__, __LINE__, ndev->name, old_nl80211type, type,wnet_vif->vm_ndev->name);
+@@ -6320,4 +6347,6 @@
+ #endif
+ 
++    if (experimental_sta_4addr)
++        wiphy->flags |= WIPHY_FLAG_4ADDR_STATION;
+     wiphy->flags |= WIPHY_FLAG_HAS_REMAIN_ON_CHANNEL;
+     wiphy->flags |= WIPHY_FLAG_OFFCHAN_TX ;
+--- a/project_w1/vmac/Makefile
++++ b/project_w1/vmac/Makefile
+@@ -122,5 +122,5 @@
+ DISCARD :=
+ SRC_FILE := $(wildcard $(CUR_DIR)/*.c $(CUR_DIR)/rf_t9026/*.c $(CUR_DIR)/crypto/*.c)
+-TARGET_FILE = $(subst $(CUR_DIR)/,, $(SRC_FILE:%.c=%.o))
++TARGET_FILE = $(filter-out %.mod.o, $(subst $(CUR_DIR)/,, $(SRC_FILE:%.c=%.o)))
+ 
+ ifneq ($(CONFIG_SDIO),)

@@ -1,0 +1,40 @@
+name: Совместимость Wi-Fi и моста
+description: Отчёт о радиомодуле из панели Luna или автономной диагностики
+title: "[Радио] Модель — результат"
+body:
+  - type: markdown
+    attributes:
+      value: "Это публичная форма. Не прикладывайте логи, адреса, данные доступа или дампы."
+  - type: input
+    id: model
+    attributes:
+      label: Модель и вариант станции
+      placeholder: Лайт 2 с часами
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Что проверили
+      options:
+        - Только диагностика
+        - Ядро отклонило 4addr
+        - Ядро не отклонило 4addr
+        - Проверка недоступна или неоднозначна
+        - Есть адрес, обратной связи нет
+        - Подтверждена связь в обе стороны
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: JSON из «Сформировать отчёт» или radio-report
+      description: Проверьте содержимое перед отправкой. Не добавляйте полные логи.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Наблюдения
+      description: Если проверяли связь, укажите модель роутера, диапазон и результат без указания адресов.
